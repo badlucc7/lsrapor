@@ -73,6 +73,9 @@
   .src .pop label { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 15px; font-weight: 500; color: var(--ink); cursor: pointer; min-height: 40px; }
   .src .pop label:hover { background: var(--accent-soft); }
   .src .pop input { width: 18px; height: 18px; accent-color: var(--accent); }
+  .src .pop label.grp { font-weight: 700; background: var(--accent-soft); margin-top: 6px; color: #123f78; }
+  .src .pop label.grp .cnt { margin-left: auto; font-weight: 600; font-size: 13px; color: var(--muted); }
+  .src .pop label.sub { padding-left: 26px; }
   .src .acts { display: flex; gap: 8px; padding: 4px 4px 8px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
   .src .acts button { min-height: 34px; padding: 2px 12px; font-size: 14px; }
   .check { display: flex; align-items: center; gap: 8px; min-height: 42px; font-size: 14px; font-weight: 600; color: var(--ink); }
@@ -170,6 +173,7 @@
             <button type="button" data-eski="all" aria-pressed="false">Tümü (tarih dışı dahil)</button>
           </div>
         </div>
+        <label class="check"><input type="checkbox" id="monthly"> Aylık ciro dağılımını göster</label>
         <label class="check"><input type="checkbox" id="fresh" checked> Önce Kommo'dan güncelle</label>
         <button class="primary" id="go">Raporu Getir</button>
         <button id="xls" disabled>Excel İndir</button>
@@ -195,7 +199,7 @@
 <script src="excel.js"></script>
 <script>
   // Apps Script web app adresi (Dağıt > Web uygulaması > /exec ile biten URL)
-  const API_URL = 'https://script.google.com/macros/s/AKfycbzolrv0DFoENqKSny_Ymgtzdj7s-sEWHPV-r-3d94t5loAzMCogLwl9H8wjRMIBic_rtA/exec';
+  const API_URL = 'BURAYA_EXEC_URL';
 
   const $ = (id) => document.getElementById(id);
   let PIN = '', REPORT = null, activeTab = 0, ESKI = true;
@@ -284,21 +288,49 @@
     return { t: 'Kommo güncellendi: ' + (x.changed || 0) + ' lead değişti, ' + (x.tagged || 0) + ' tanesi etiketli.' + (x.changed > 20 && !x.tagged ? ' UYARI: hiç etiket gelmedi.' : ''), err: !!(x.changed > 20 && !x.tagged) };
   }
 
+  const GORDER = ['Meta', 'Google', 'Diğerleri'];
+  let SRC_GROUPS = {};   // kaynak -> grup (sunucudan gelir)
   function srcLabel() {
     const n = SRC_SEL.length;
-    $('srcLabel').textContent = !n ? 'Tümü (' + SRC_ALL.length + ')' : n === 1 ? SRC_SEL[0] : n + ' kaynak seçili';
+    if (!n) { $('srcLabel').textContent = 'Tümü (' + SRC_ALL.length + ')'; return; }
+    // seçilenler tam olarak bir veya birkaç grubun tamamıysa grup adlarını yaz
+    const full = GORDER.filter((g) => { const m = SRC_ALL.filter((s) => SRC_GROUPS[s] === g); return m.length && m.every((s) => SRC_SEL.indexOf(s) >= 0); });
+    const covered = SRC_ALL.filter((s) => full.indexOf(SRC_GROUPS[s]) >= 0);
+    $('srcLabel').textContent = (full.length && covered.length === n) ? full.join(' + ') : n === 1 ? SRC_SEL[0] : n + ' kaynak seçili';
   }
   function renderSources(m) {
     SRC_ALL = m.sourcesAll || [];
+    SRC_GROUPS = m.sourceGroups || {};
     SRC_SEL = SRC_SEL.filter((x) => SRC_ALL.indexOf(x) >= 0);
-    $('srcList').innerHTML = SRC_ALL.map((s, i) =>
-      '<label><input type="checkbox" data-s="' + i + '"' + (!SRC_SEL.length || SRC_SEL.indexOf(s) >= 0 ? ' checked' : '') + '><span>' + esc(s) + '</span></label>').join('') ||
-      '<div class="note" style="padding:8px">Kaynak bulunamadı</div>';
+    let h = '';
+    GORDER.forEach((g) => {
+      const items = SRC_ALL.map((s, i) => [s, i]).filter((x) => (SRC_GROUPS[x[0]] || 'Diğerleri') === g);
+      if (!items.length) return;
+      h += '<label class="grp"><input type="checkbox" data-g="' + esc(g) + '"><span>' + esc(g) + '</span><span class="cnt">' + items.length + '</span></label>';
+      items.forEach((x) => {
+        h += '<label class="sub"><input type="checkbox" data-s="' + x[1] + '" data-grp="' + esc(g) + '"' + (!SRC_SEL.length || SRC_SEL.indexOf(x[0]) >= 0 ? ' checked' : '') + '><span>' + esc(x[0]) + '</span></label>';
+      });
+    });
+    $('srcList').innerHTML = h || '<div class="note" style="padding:8px">Kaynak bulunamadı</div>';
+    syncGroupBoxes();
     srcLabel();
   }
-  function srcChanged() {
+  // grup kutusunun durumunu (tam / kısmi / boş) alt kaynaklara göre ayarla
+  function syncGroupBoxes() {
+    $('srcList').querySelectorAll('input[data-g]').forEach((gb) => {
+      const kids = [...$('srcList').querySelectorAll('input[data-grp="' + gb.dataset.g + '"]')];
+      const on = kids.filter((k) => k.checked).length;
+      gb.checked = on === kids.length; gb.indeterminate = on > 0 && on < kids.length;
+    });
+  }
+  function srcChanged(e) {
+    const t = e && e.target;
+    if (t && t.dataset && t.dataset.g !== undefined) {   // grup kutusu: tüm alt kaynakları aç/kapat
+      $('srcList').querySelectorAll('input[data-grp="' + t.dataset.g + '"]').forEach((k) => { k.checked = t.checked; });
+    }
+    syncGroupBoxes();
     const sel = [];
-    $('srcList').querySelectorAll('input[type=checkbox]').forEach((b) => { if (b.checked) sel.push(SRC_ALL[+b.dataset.s]); });
+    $('srcList').querySelectorAll('input[data-s]').forEach((b) => { if (b.checked) sel.push(SRC_ALL[+b.dataset.s]); });
     SRC_SEL = sel.length === SRC_ALL.length ? [] : sel;    // hepsi seçiliyse filtre yok
     srcLabel();
     clearTimeout(SRC_TIMER);
@@ -318,7 +350,7 @@
         note = refreshNote(rf);
       }
       showMsg('Rapor hazırlanıyor...');
-      const r = await api('report', { from, to, clinic: $('clinic').value, eski: ESKI, sources: SRC_SEL });
+      const r = await api('report', { from, to, clinic: $('clinic').value, eski: ESKI, sources: SRC_SEL, monthly: $('monthly').checked });
       if (!r.ok) { showMsg(r.error || 'Hata', true); if (/PIN/.test(r.error || '')) logout(); $('go').disabled = false; return; }
       REPORT = r; activeTab = Math.min(activeTab, r.sheets.length - 1); showMsg(note ? note.t : '', note && note.err);
       renderSync(r.lastSync); renderSources(r.meta); renderCards(r.meta); renderTabs();
@@ -371,6 +403,12 @@
   $('srcList').addEventListener('change', srcChanged);
   $('srcAll').addEventListener('click', () => { $('srcList').querySelectorAll('input').forEach((b) => { b.checked = true; }); srcChanged(); });
   document.addEventListener('click', (e) => { const d = $('srcBox'); if (d.open && !d.contains(e.target)) d.open = false; });
+  // Aylık ciro: Kommo'ya gitmeden raporu yeniden hesaplar; açılınca sekmeye geçer
+  $('monthly').addEventListener('change', async () => {
+    if (!REPORT) return;
+    await loadReport(true);
+    if ($('monthly').checked && REPORT) { const i = REPORT.sheets.findIndex((s) => s.name === 'Aylık Ciro'); if (i >= 0) { activeTab = i; renderTabs(); } }
+  });
   $('go').addEventListener('click', () => loadReport(false));
   $('xls').addEventListener('click', downloadXlsx);
   $('refresh').addEventListener('click', refreshData);
